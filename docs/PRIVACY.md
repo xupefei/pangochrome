@@ -44,7 +44,8 @@ Pangochrome sends data only to the Pangolin server that you choose, and
 through the encrypted tunnel to the Pangolin sites of your organisation:
 
 - To log in, register this browser profile as a device, and list your
-  organisations and exit nodes, the helper calls your Pangolin server's API.
+  organisations, exit nodes and public resources, the helper calls your
+  Pangolin server's API.
   The device name that it registers is your computer's host name followed by
   "(Pangochrome)".
 - While you are connected, the helper keeps a control connection to your
@@ -52,8 +53,8 @@ through the encrypted tunnel to the Pangolin sites of your organisation:
   it sends the operating system, the CPU type, the host name, the name
   "Pangochrome" and the helper version. When the tunnel starts, it also
   sends how fast it reached each Pangolin relay server.
-- Browser requests for your Pangolin resources go through the tunnel to your
-  sites.
+- Browser requests for your private Pangolin resources go through the tunnel
+  to your sites.
 - If you turn on an exit node, all other browser traffic goes through the
   tunnel to that site and out to the internet from there. The helper then
   resolves public host names with the DNS servers 1.1.1.1 and 8.8.8.8,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,7 +83,7 @@ func TestStateJSONHasEmptyArrays(t *testing.T) {
 	if err := json.Unmarshal(b, &v); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"orgs", "sites"} {
+	for _, key := range []string{"orgs", "sites", "publicResources"} {
 		if _, ok := v[key].([]any); !ok {
 			t.Errorf("%s = %v, want an array", key, v[key])
 		}
@@ -139,6 +140,66 @@ func TestFinishLoginAfterCancelDiscardsSession(t *testing.T) {
 	}
 	if s.acct == nil || s.acct.SessionToken != "new-token" || s.acct.OrgID != "acme" || s.acct.Olm.ID != "olm1" {
 		t.Fatalf("account = %+v", s.acct)
+	}
+}
+
+func TestPublicResourcesShowForTheCurrentOrgWhileTheTunnelRuns(t *testing.T) {
+	s := newTestServer(t)
+	var switchOrg atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/org/acme/user-resources", func(w http.ResponseWriter, r *http.Request) {
+		if switchOrg.Load() {
+			// The user picks another org while the list loads.
+			s.mu.Lock()
+			s.acct.OrgID = "beta"
+			s.mu.Unlock()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "error": false, "data": map[string]any{
+			"resources": []map[string]any{{"name": "Wiki", "domain": "https://wiki.example.com", "enabled": true, "mode": "http"}},
+		}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	s.acct = &account{Server: srv.URL, SessionToken: "tok", OrgID: "acme"}
+	s.orgs = []pangolin.Org{{OrgID: "acme"}, {OrgID: "beta"}}
+
+	s.refreshPublicResources()
+	want := []publicResource{{Name: "Wiki", URL: "https://wiki.example.com"}}
+	if got := s.stateFrom(tunnelStatus{running: true}).PublicResources; !slices.Equal(got, want) {
+		t.Fatalf("tunnel running: %+v, want %+v", got, want)
+	}
+	if got := s.stateFrom(tunnelStatus{}).PublicResources; len(got) != 0 {
+		t.Fatalf("tunnel stopped: %+v, want none", got)
+	}
+
+	if err := s.selectOrg("beta"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.stateFrom(tunnelStatus{running: true}).PublicResources; len(got) != 0 {
+		t.Fatalf("after an org change: %+v, want none", got)
+	}
+
+	s.acct.OrgID = "acme"
+	switchOrg.Store(true)
+	s.refreshPublicResources()
+	if s.public != nil {
+		t.Fatalf("a list for the previous org was kept: %+v", s.public)
+	}
+}
+
+func TestPublicResourcesUnauthorizedEndsTheSession(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": true, "message": "Unauthorized"})
+	}))
+	defer srv.Close()
+	s := newTestServer(t)
+	s.acct = &account{Server: srv.URL, SessionToken: "tok", OrgID: "acme"}
+	s.refreshPublicResources()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.acct.SessionToken != "" || s.lastErr != sessionEndedMessage {
+		t.Fatalf("token = %q, error = %q; want the session ended", s.acct.SessionToken, s.lastErr)
 	}
 }
 

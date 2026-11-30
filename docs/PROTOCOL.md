@@ -44,7 +44,7 @@ Helper to extension (event, no `id`):
 | `cancelLogin` | | `{}` | |
 | `logout` | | `{}` | Stops the tunnel, ends the session on the server and forgets it. The device registration stays, so the next login of the same user reuses it. |
 | `selectOrg` | `orgId: string` | `{}` | Saves the org. If connected, reconnects to the new org. |
-| `connect` | | `{}` | Starts the tunnel. Progress arrives as `state` events. |
+| `connect` | | `{}` | Starts the tunnel. Progress arrives as `state` events. It also loads the org's public resources once; if that fails, the list stays empty. |
 | `disconnect` | | `{}` | Stops the tunnel. |
 | `listExitNodes` | | `ExitNode[]` | Fetches the gateway resources of the org from the server. |
 | `setExitNode` | `siteResourceId: number` | `{}` | `0` turns the exit node off. The choice is saved per org. While connected, the helper keeps the tunnel's exit node equal to the choice. |
@@ -105,6 +105,14 @@ interface State {
     connected?: boolean;    // true when a WireGuard link to one of its sites is up;
                             // active can be true before that. Older helpers omit it.
   };
+  publicResources?: PublicResource[]; // empty unless connecting or connected;
+                                      // older helpers omit it
+}
+
+interface PublicResource {
+  name: string;
+  url: string;              // "https://<host>" or "http://<host>"; Pangolin serves
+                            // it on a public domain, so it needs no tunnel
 }
 
 interface Site {

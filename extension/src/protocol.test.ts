@@ -52,6 +52,13 @@ describe("isState", () => {
     expect(isState({ ...minimal, exitNode: { ...exitNode, connected: "no" } })).toBe(false);
   });
 
+  it("accepts public resources, and a state from an older helper without them", () => {
+    const publicResources = [{ name: "Wiki", url: "https://wiki.example.com" }];
+    expect(isState({ ...minimal, publicResources })).toBe(true);
+    expect(isState(minimal)).toBe(true);
+    expect(isState({ ...minimal, publicResources: [{ name: "Wiki" }] })).toBe(false);
+  });
+
   it("rejects an exit node without an active flag", () => {
     expect(isState({ ...minimal, exitNode: { siteResourceId: 1, name: "G" } })).toBe(false);
   });

@@ -48,6 +48,13 @@ export interface Site {
   aliases: string[];
 }
 
+/** A resource that Pangolin serves on a public domain. It needs no tunnel. */
+export interface PublicResource {
+  name: string;
+  /** An http or https URL. */
+  url: string;
+}
+
 export interface Routes {
   hosts: string[];
   cidrs: string[];
@@ -72,6 +79,8 @@ export interface State {
   sites: Site[];
   routes: Routes;
   exitNode?: ExitNodeState;
+  /** Empty unless the tunnel runs. Older helpers leave it out. */
+  publicResources?: PublicResource[];
 }
 
 export type Command =
@@ -132,7 +141,8 @@ export function isState(value: unknown): value is State {
     isOptional(value["error"], isString) &&
     isOptional(value["login"], isLoginInfo) &&
     isOptional(value["exitNode"], isExitNodeState) &&
-    isOptional(value["user"], isUser)
+    isOptional(value["user"], isUser) &&
+    isOptional(value["publicResources"], isPublicResourceList)
   );
 }
 
@@ -192,6 +202,14 @@ function isSite(value: unknown): boolean {
     isBoolean(value["relayed"]) &&
     isStringArray(value["aliases"])
   );
+}
+
+function isPublicResourceList(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isPublicResource);
+}
+
+function isPublicResource(value: unknown): boolean {
+  return isRecord(value) && isString(value["name"]) && isString(value["url"]);
 }
 
 function isRoutes(value: unknown): boolean {

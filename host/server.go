@@ -94,6 +94,13 @@ type stateView struct {
 	Sites    []siteState    `json:"sites"`
 	Routes   routes         `json:"routes"`
 	ExitNode *exitNodeView  `json:"exitNode,omitempty"`
+	// PublicResources is empty unless the tunnel runs, like Sites.
+	PublicResources []publicResource `json:"publicResources"`
+}
+
+type publicResource struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
 }
 
 type loginFlow struct {
@@ -123,6 +130,7 @@ type server struct {
 	login       *loginFlow
 	lastErr     string
 	gateways    map[int]pangolin.Gateway // last gateway list of acct.OrgID
+	public      []publicResource         // public resources of acct.OrgID, loaded on connect
 	lastSent    []byte
 	exitRetryAt time.Time // no exit-node apply before this time
 }
@@ -322,6 +330,7 @@ func (s *server) refreshOrgs() {
 					s.acct.OrgID = orgs[0].OrgID
 				}
 				s.gateways = nil
+				s.public = nil
 				if err := s.store.save(s.acct); err != nil {
 					log.Printf("save account: %v", err)
 				}
@@ -504,6 +513,7 @@ func (s *server) finishLogin(flow *loginFlow, c *pangolin.Client) error {
 	s.acct = acct
 	s.orgs = orgs
 	s.gateways = nil
+	s.public = nil
 	s.exitRetryAt = time.Time{}
 	return nil
 }
@@ -571,6 +581,7 @@ func (s *server) logout() {
 	}
 	s.orgs = nil
 	s.gateways = nil
+	s.public = nil
 	s.lastErr = ""
 	s.mu.Unlock()
 	if acct != nil && acct.SessionToken != "" {
@@ -595,6 +606,7 @@ func (s *server) selectOrg(orgID string) error {
 	changed := s.acct.OrgID != orgID
 	s.acct.OrgID = orgID
 	s.gateways = nil
+	s.public = nil
 	s.exitRetryAt = time.Time{}
 	s.lastErr = ""
 	err := s.store.save(s.acct)
@@ -622,14 +634,49 @@ func (s *server) connect() error {
 		return err
 	}
 	s.setError("")
-	return s.tun.start(tunnelConfig{
+	if err := s.tun.start(tunnelConfig{
 		Server:     acct.Server,
 		OlmID:      acct.Olm.ID,
 		OlmSecret:  acct.Olm.Secret,
 		UserToken:  acct.SessionToken,
 		OrgID:      acct.OrgID,
 		PrivateKey: key,
-	})
+	}); err != nil {
+		return err
+	}
+	go s.refreshPublicResources()
+	return nil
+}
+
+// refreshPublicResources loads the public resources of the current org for
+// the site list.
+func (s *server) refreshPublicResources() {
+	acct, err := s.loggedIn()
+	if err != nil || acct.OrgID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	list, err := s.client(&acct).ListPublicResources(ctx, acct.OrgID)
+	if pangolin.IsStatus(err, http.StatusUnauthorized) {
+		s.sessionEnded(acct.SessionToken)
+		return
+	}
+	if err != nil {
+		// The list only adds links to the site list, so it sets no error.
+		log.Printf("list public resources: %v", err)
+		return
+	}
+	public := make([]publicResource, 0, len(list))
+	for _, r := range list {
+		public = append(public, publicResource{Name: r.Name, URL: r.URL})
+	}
+	s.mu.Lock()
+	if s.sameSession(acct.SessionToken) && s.acct.OrgID == acct.OrgID {
+		s.public = public
+	}
+	s.mu.Unlock()
+	s.pushState()
 }
 
 // wireGuardKey returns the device's saved WireGuard private key, and creates
@@ -842,10 +889,11 @@ func (s *server) stateFrom(ts tunnelStatus) stateView {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := stateView{
-		Orgs:   []pangolin.Org{},
-		Sites:  []siteState{},
-		Routes: routes{Hosts: []string{}, CIDRs: []string{}},
-		Error:  s.lastErr,
+		Orgs:            []pangolin.Org{},
+		Sites:           []siteState{},
+		Routes:          routes{Hosts: []string{}, CIDRs: []string{}},
+		Error:           s.lastErr,
+		PublicResources: []publicResource{},
 	}
 	if s.acct != nil {
 		v.Server = s.acct.Server
@@ -889,6 +937,9 @@ func (s *server) stateFrom(ts tunnelStatus) stateView {
 	v.OrgID = s.acct.OrgID
 	if ts.running {
 		v.Sites = ts.sites
+		if s.public != nil {
+			v.PublicResources = s.public
+		}
 		if v.Error == "" {
 			v.Error = sentence(ts.olmError)
 		}

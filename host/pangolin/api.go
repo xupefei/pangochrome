@@ -1,6 +1,7 @@
 // Package pangolin is a client for the parts of the Pangolin user API that a
 // browser client needs: device login, user and org lookup, device (olm)
-// credentials and exit-node (gateway resource) listing.
+// credentials, exit-node (gateway resource) listing and public resource
+// listing.
 package pangolin
 
 import (
@@ -303,6 +304,46 @@ type Gateway struct {
 	SiteIDs        []int    `json:"siteIds"`
 	SiteNames      []string `json:"siteNames"`
 	SiteOnlines    []bool   `json:"siteOnlines"`
+}
+
+// PublicResource is a resource that Pangolin serves on a public domain.
+type PublicResource struct {
+	Name    string `json:"name"`
+	URL     string `json:"domain"` // the server calls it domain: "https://<host>" or "http://<host>"
+	Enabled bool   `json:"enabled"`
+	// Mode is "http" for web resources. Older servers omit it. isWebURL drops
+	// their raw TCP and UDP resources, which have no domain.
+	Mode string `json:"mode"`
+}
+
+// ListPublicResources returns the enabled public HTTP resources of the org
+// that the user can access.
+func (c *Client) ListPublicResources(ctx context.Context, orgID string) ([]PublicResource, error) {
+	var out struct {
+		Resources []PublicResource `json:"resources"`
+	}
+	if _, err := c.do(ctx, http.MethodGet, "/org/"+url.PathEscape(orgID)+"/user-resources", nil, nil, &out); err != nil {
+		return nil, err
+	}
+	var list []PublicResource
+	for _, r := range out.Resources {
+		if r.Enabled && (r.Mode == "" || r.Mode == "http") && isWebURL(r.URL) {
+			list = append(list, r)
+		}
+	}
+	return list, nil
+}
+
+// isWebURL reports whether raw is an http or https URL with one host that a
+// browser can open. A resource without a domain comes back as "http://null",
+// and a wildcard resource as "https://*.<domain>".
+func isWebURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := u.Hostname()
+	return host != "" && host != "null" && !strings.Contains(host, "*")
 }
 
 // ListGateways returns the enabled gateway resources of the org that have at

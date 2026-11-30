@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,6 +125,23 @@ func fakeServer(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	mux.HandleFunc("GET /api/v1/org/locked/site-resources", func(w http.ResponseWriter, r *http.Request) {
 		write(w, http.StatusForbidden, nil, "User does not have permission")
 	})
+	mux.HandleFunc("GET /api/v1/org/acme/user-resources", func(w http.ResponseWriter, r *http.Request) {
+		if !requireSession(w, r) {
+			return
+		}
+		write(w, http.StatusOK, map[string]any{
+			"resources": []map[string]any{
+				{"resourceId": 1, "name": "Wiki", "domain": "https://wiki.example.com", "enabled": true, "mode": "http"},
+				{"resourceId": 2, "name": "Old server", "domain": "http://old.example.com", "enabled": true},
+				{"resourceId": 3, "name": "Off", "domain": "https://off.example.com", "enabled": false, "mode": "http"},
+				{"resourceId": 4, "name": "Shell", "domain": "https://ssh.example.com", "enabled": true, "mode": "ssh"},
+				{"resourceId": 5, "name": "Raw TCP", "domain": "http://null", "enabled": true, "mode": "tcp"},
+				{"resourceId": 6, "name": "No domain", "domain": "http://null", "enabled": true, "mode": "http"},
+				{"resourceId": 7, "name": "Apps", "domain": "https://*.apps.example.com", "enabled": true, "mode": "http"},
+			},
+			"siteResources": []map[string]any{{"siteResourceId": 9, "name": "NAS"}},
+		}, "")
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, polls
@@ -205,6 +223,23 @@ func TestListGatewaysFiltersUnusable(t *testing.T) {
 	_, err = c.ListGateways(context.Background(), "locked")
 	if err == nil || !strings.Contains(err.Error(), "cannot list exit nodes") {
 		t.Fatalf("forbidden org: err = %v", err)
+	}
+}
+
+func TestListPublicResourcesKeepsEnabledWebResources(t *testing.T) {
+	srv, _ := fakeServer(t)
+	c := &Client{Server: srv.URL, Token: "tok"}
+	list, err := c.ListPublicResources(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls []string
+	for _, r := range list {
+		urls = append(urls, r.URL)
+	}
+	want := []string{"https://wiki.example.com", "http://old.example.com"}
+	if !slices.Equal(urls, want) {
+		t.Fatalf("urls = %v, want %v", urls, want)
 	}
 }
 

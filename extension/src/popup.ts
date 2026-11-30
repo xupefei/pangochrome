@@ -10,8 +10,8 @@ import { helperRunsOn, helperUpdateNeeded, installCommand, type PlatformOs } fro
 import { isHttpUrl, isPlainHostname } from "./url";
 
 const CLOUD_SERVER = "https://app.pangolin.net";
-/** The search box appears when the site list has more aliases than this. */
-const SEARCH_ALIAS_THRESHOLD = 6;
+/** The search box appears when the resource list has more rows than this. */
+const SEARCH_ROW_THRESHOLD = 6;
 
 type Attrs = Record<string, string>;
 
@@ -37,8 +37,8 @@ let exitNodes: ExitNodeList = { loadedFor: null, loading: false, nodes: [], erro
 let localError: string | null = null;
 let loginChoice: "cloud" | "self" = "cloud";
 let selfHostedUrl = "";
-let siteQuery = "";
-let siteListEl: HTMLElement | null = null;
+let resourceQuery = "";
+let resourceListEl: HTMLElement | null = null;
 let lastRenderKey = "";
 /** Keys of the actions in flight. Kept here so a re-render does not re-enable a control. */
 const busy = new Set<string>();
@@ -336,6 +336,7 @@ function mainView(state: State, snap: Snapshot): HTMLElement {
   view.append(exitNodeField(state));
   view.append(...banners(state.error, snap.error, localError));
   view.append(sitesCard(state));
+  view.append(resourcesCard(state));
   view.append(footer(state));
   return view;
 }
@@ -458,92 +459,143 @@ function exitNodeField(state: State): HTMLElement {
 function sitesCard(state: State): HTMLElement {
   const card = el("section", "card");
   card.append(el("h2", "card-title", "Sites"));
-  if (aliasCount(state.sites) > SEARCH_ALIAS_THRESHOLD) {
-    const search = el("input", "search", undefined, {
-      type: "search",
-      placeholder: "Search sites and aliases",
-      "aria-label": "Search sites and aliases",
-      "data-focus": "site-search",
-    });
-    search.value = siteQuery;
-    search.addEventListener("input", () => {
-      siteQuery = search.value;
-      renderSiteList();
-    });
-    card.append(search);
+  const list = el("ul", "site-list");
+  if (state.sites.length === 0) {
+    list.append(el("li", "muted", "Sites appear when the tunnel connects."));
+  } else {
+    for (const site of state.sites) list.append(siteItem(site));
   }
-  siteListEl = el("ul", "site-list");
-  card.append(siteListEl);
-  renderSiteList();
+  card.append(list);
   return card;
 }
 
-function renderSiteList(): void {
-  if (!siteListEl) return;
-  const sites = snapshot?.state?.sites ?? [];
-  const query = aliasCount(sites) > SEARCH_ALIAS_THRESHOLD ? siteQuery.trim().toLowerCase() : "";
-  const items: HTMLElement[] = [];
-  for (const site of sites) {
-    const siteMatches = query === "" || site.name.toLowerCase().includes(query);
-    const aliases = siteMatches
-      ? site.aliases
-      : site.aliases.filter((alias) => alias.toLowerCase().includes(query));
-    if (!siteMatches && aliases.length === 0) continue;
-    items.push(siteItem(site, aliases));
-  }
-  if (items.length === 0) {
-    const message = sites.length === 0
-      ? "Sites appear when the tunnel connects."
-      : "No sites match your search.";
-    siteListEl.replaceChildren(el("li", "muted", message));
-    return;
-  }
-  siteListEl.replaceChildren(...items);
-}
-
-function siteItem(site: Site, aliases: string[]): HTMLElement {
-  const item = el("li", "site");
-  const head = el("div", "site-head");
+function siteItem(site: Site): HTMLElement {
+  const item = el("li", "site-head");
   const dot = el("span", site.connected ? "dot dot-on" : "dot");
   dot.setAttribute("aria-hidden", "true");
-  head.append(
+  item.append(
     dot,
     el("span", "site-name", site.name),
     el("span", "visually-hidden", site.connected ? "Connected." : "Not connected."),
   );
-  if (site.relayed) head.append(el("span", "tag", "Relayed"));
-  item.append(head);
-
-  if (aliases.length === 0) {
-    item.append(el("p", "muted", "No aliases"));
-    return item;
-  }
-  const list = el("ul", "aliases");
-  for (const alias of aliases) list.append(aliasRow(alias));
-  item.append(list);
+  if (site.relayed) item.append(el("span", "tag", "Relayed"));
   return item;
 }
 
-function aliasRow(alias: string): HTMLElement {
-  const copy = button("Copy", "btn btn-small", () => copyText(copy, alias), {
-    "aria-label": `Copy ${alias}`,
-    "data-focus": `copy:${alias}`,
-  });
+function resourcesCard(state: State): HTMLElement {
+  const card = el("section", "card");
+  card.append(el("h2", "card-title", "Resources"));
+  if (resourcesOf(state).length > SEARCH_ROW_THRESHOLD) {
+    const search = el("input", "search", undefined, {
+      type: "search",
+      placeholder: "Search resources",
+      "aria-label": "Search resources",
+      "data-focus": "resource-search",
+    });
+    search.value = resourceQuery;
+    search.addEventListener("input", () => {
+      resourceQuery = search.value;
+      renderResourceList();
+    });
+    card.append(search);
+  }
+  resourceListEl = el("ul", "resource-list");
+  card.append(resourceListEl);
+  renderResourceList();
+  return card;
+}
 
-  // Only plain host names can be opened. Wildcard patterns and names with other characters cannot.
-  const plain = isPlainHostname(alias);
-  const open = button("Open", "btn btn-small", () => openUrl(`https://${alias}/`), {
-    "aria-label": `Open ${alias}`,
-    "data-focus": `open:${alias}`,
+function renderResourceList(): void {
+  if (!resourceListEl) return;
+  const state = snapshot?.state;
+  const resources = resourcesOf(state);
+  const query = resources.length > SEARCH_ROW_THRESHOLD ? resourceQuery.trim().toLowerCase() : "";
+  const shown = query === "" ? resources : resources.filter((r) => r.host.toLowerCase().includes(query));
+  if (shown.length === 0) {
+    let message = "No resources match your search.";
+    if (resources.length === 0) {
+      message = (state?.sites.length ?? 0) === 0 ? "Resources appear when the tunnel connects." : "No resources.";
+    }
+    resourceListEl.replaceChildren(el("li", "muted", message));
+    return;
+  }
+  resourceListEl.replaceChildren(...shown.map(resourceRow));
+}
+
+interface Resource {
+  /** The host name, or for a private alias the DNS pattern, which can hold wildcards. */
+  host: string;
+  /** Public resources come from the server's resource list. Private ones are site aliases. */
+  isPrivate: boolean;
+  /** The address that Open goes to. Null when it cannot be opened, such as a wildcard alias. */
+  url: string | null;
+}
+
+/** The private aliases of all sites and the public resources, sorted by host. */
+function resourcesOf(state: State | null | undefined): Resource[] {
+  const byKey = new Map<string, Resource>();
+  for (const site of state?.sites ?? []) {
+    for (const alias of site.aliases) {
+      // Only plain host names can be opened. Wildcard patterns and names with other characters cannot.
+      const url = isPlainHostname(alias) ? `https://${alias}/` : null;
+      byKey.set(`private:${alias}`, { host: alias, isPrivate: true, url });
+    }
+  }
+  for (const r of state?.publicResources ?? []) {
+    if (!isHttpUrl(r.url)) continue;
+    const host = new URL(r.url).host;
+    byKey.set(`public:${host}`, { host, isPrivate: false, url: r.url });
+  }
+  return [...byKey.values()].sort((a, b) => a.host.localeCompare(b.host));
+}
+
+function resourceRow(resource: Resource): HTMLElement {
+  const { host, isPrivate, url } = resource;
+  const kind = isPrivate ? "private" : "public";
+  // A public resource copies its full URL, because some serve plain http.
+  const copyValue = isPrivate || url === null ? host : url;
+  const copy = button("Copy", "btn btn-small", () => copyText(copy, copyValue), {
+    "aria-label": `Copy ${copyValue}`,
+    "data-focus": `copy-${kind}:${host}`,
   });
-  open.disabled = !plain;
-  if (!plain) open.title = "Only plain host names can be opened.";
+  const open = button("Open", "btn btn-small", () => {
+    if (url !== null) openUrl(url);
+  }, {
+    "aria-label": `Open ${host}`,
+    "data-focus": `open-${kind}:${host}`,
+  });
+  open.disabled = url === null;
+  if (url === null) open.title = "Only plain host names can be opened.";
 
   const actions = el("div", "alias-actions");
   actions.append(copy, open);
+  const label = el("span", "alias-label");
+  label.append(el("code", "alias-name", host));
+  if (isPrivate) label.append(padlock());
   const row = el("li", "alias");
-  row.append(el("code", "alias-name", alias), actions);
+  row.append(label, actions);
   return row;
+}
+
+/** A small grey padlock that marks a private alias. */
+function padlock(): HTMLElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("fill", "currentColor");
+  path.setAttribute("fill-rule", "evenodd");
+  path.setAttribute(
+    "d",
+    "M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5zm1.5 0h3V5a1.5 1.5 0 0 0-3 0v2z",
+  );
+  svg.append(path);
+  const lock = el("span", "lock", undefined, { role: "img", "aria-label": "Private", title: "Private" });
+  lock.append(svg);
+  return lock;
 }
 
 function openUrl(url: string): void {
@@ -577,7 +629,7 @@ function footer(state: State): HTMLElement {
   const who = el("div", "footer-text");
   who.append(
     el("div", "", state.user?.email ?? ""),
-    el("div", "muted", state.server ?? ""),
+    serverLink(state.server),
   );
   const logout = button("Log out", "btn btn-small", () => act("logout", { action: "logout" }), {
     "data-focus": "logout",
@@ -585,6 +637,19 @@ function footer(state: State): HTMLElement {
   logout.disabled = isBusy("logout");
   footerEl.append(who, logout);
   return footerEl;
+}
+
+/** The server address as a link that opens the Pangolin dashboard. */
+function serverLink(server: string | undefined): HTMLElement {
+  if (!server || !isHttpUrl(server)) return el("div", "muted", server ?? "");
+  const link = el("a", "link", server, { href: server, "data-focus": "server-link" });
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    openUrl(server);
+  });
+  const wrapper = el("div");
+  wrapper.append(link);
+  return wrapper;
 }
 
 /**
@@ -637,10 +702,6 @@ function commandRow(command: string): HTMLElement {
   });
   row.append(el("code", "command-text", command), copy);
   return row;
-}
-
-function aliasCount(sites: Site[]): number {
-  return sites.reduce((total, site) => total + site.aliases.length, 0);
 }
 
 function isMainPhase(state: State): boolean {
