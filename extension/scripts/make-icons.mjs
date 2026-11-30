@@ -1,30 +1,41 @@
 // Writes the extension icons as PNG files. Uses only Node built-ins.
-// The icon is a blue rounded square with a white padlock.
+// The icon is a white tunnel arch on a rounded tile, with a light at the end.
+// The "icon-off" set is grey.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 
-const SIZES = [16, 32, 48, 128];
-const SUPERSAMPLES = 4;
-const CORNER_RADIUS = 0.2;
-const BLUE = [0x4c, 0x78, 0xc6];
-const WHITE = [0xff, 0xff, 0xff];
+const SUPERSAMPLES = 8;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+
+const WHITE = hex("#ffffff");
+const ON = { tile: hex("#2f63c0"), light: hex("#ffc247") };
+const OFF = { tile: hex("#80868b"), light: WHITE };
+const CORNER_RADIUS = 0.22;
+
+const ICON_SETS = [
+  { prefix: "icon", sizes: [16, 32, 48, 128], palette: ON },
+  { prefix: "icon-off", sizes: [16, 32, 48], palette: OFF },
+];
 
 function main() {
   const outDir = join(dirname(fileURLToPath(import.meta.url)), "..", "static", "icons");
   mkdirSync(outDir, { recursive: true });
-  for (const size of SIZES) {
-    const file = join(outDir, `icon-${size}.png`);
-    writeFileSync(file, encodePng(size, renderIcon(size)));
-    console.log(file);
+  for (const { prefix, sizes, palette } of ICON_SETS) {
+    for (const size of sizes) {
+      const file = join(outDir, `${prefix}-${size}.png`);
+      writeFileSync(file, encodePng(size, renderIcon(size, palette)));
+      console.log(file);
+    }
   }
 }
 
 /** Returns RGBA pixels. Each pixel averages its supersamples and gets coverage as alpha. */
-function renderIcon(size) {
+function renderIcon(size, palette) {
   const pixels = Buffer.alloc(size * size * 4);
   const samples = SUPERSAMPLES * SUPERSAMPLES;
   for (let y = 0; y < size; y++) {
@@ -37,7 +48,7 @@ function renderIcon(size) {
         for (let sx = 0; sx < SUPERSAMPLES; sx++) {
           const u = (x + (sx + 0.5) / SUPERSAMPLES) / size;
           const v = (y + (sy + 0.5) / SUPERSAMPLES) / size;
-          const color = colorAt(u, v);
+          const color = colorAt(palette, u, v);
           if (color === null) continue;
           r += color[0];
           g += color[1];
@@ -56,12 +67,19 @@ function renderIcon(size) {
   return pixels;
 }
 
-/** Coordinates run from 0 to 1. Returns null outside the icon. */
-function colorAt(u, v) {
+/**
+ * Coordinates run from 0 to 1, with v down. Returns null outside the tile. The arches use
+ * 16 px units, so every part and gap is at least 2 px wide at 16 px.
+ */
+function colorAt(palette, u, v) {
   if (!inRoundedSquare(u, v)) return null;
-  if (inKeyhole(u, v)) return BLUE;
-  if (inPadlock(u, v)) return WHITE;
-  return BLUE;
+  const x = u * 16;
+  const y = v * 16;
+  // The light stops above the floor, so it looks further away.
+  if (inArch(x, y, 2, 12)) return palette.light;
+  if (inArch(x, y, 4, 14)) return palette.tile;
+  if (inArch(x, y, 6, 14)) return WHITE;
+  return palette.tile;
 }
 
 function inRoundedSquare(u, v) {
@@ -71,17 +89,10 @@ function inRoundedSquare(u, v) {
   return (u - cx) ** 2 + (v - cy) ** 2 <= r * r;
 }
 
-function inPadlock(u, v) {
-  const shackle =
-    v <= 0.46 && (u - 0.5) ** 2 + (v - 0.46) ** 2 <= 0.2 ** 2 && (u - 0.5) ** 2 + (v - 0.46) ** 2 >= 0.125 ** 2;
-  const body = u >= 0.26 && u <= 0.74 && v >= 0.46 && v <= 0.86;
-  return shackle || body;
-}
-
-function inKeyhole(u, v) {
-  const circle = (u - 0.5) ** 2 + (v - 0.62) ** 2 <= 0.06 ** 2;
-  const slot = u >= 0.475 && u <= 0.525 && v >= 0.62 && v <= 0.72;
-  return circle || slot;
+/** An arch with a round top of radius r, centred at (8, 8), and straight sides down to bottom. */
+function inArch(x, y, r, bottom) {
+  if (y > bottom || Math.abs(x - 8) > r) return false;
+  return y >= 8 || (x - 8) ** 2 + (y - 8) ** 2 <= r * r;
 }
 
 function encodePng(size, pixels) {

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { ICON_PATHS } from "./badge";
 
 function readJson(url: URL): Record<string, unknown> {
   return JSON.parse(readFileSync(url, "utf8")) as Record<string, unknown>;
@@ -26,6 +27,10 @@ describe("static/manifest.json", () => {
       "webRequestAuthProvider",
     ]);
     expect(manifest["host_permissions"]).toEqual(["<all_urls>"]);
+  });
+
+  it("uses the grey toolbar icon by default", () => {
+    expect((manifest["action"] as Record<string, unknown>)["default_icon"]).toEqual(ICON_PATHS.off);
   });
 
   it("requires Chrome 120, which the extension's APIs need", () => {

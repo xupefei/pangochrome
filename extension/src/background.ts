@@ -1,4 +1,4 @@
-import { badgeFor } from "./badge";
+import { badgeFor, ICON_PATHS, type IconStyle } from "./badge";
 import type {
   BackgroundToPopup,
   HelperStatus,
@@ -99,6 +99,9 @@ class Background {
   private connectStreak = 0;
   private routingChain: Promise<void> = Promise.resolve();
   private readonly actions = new SerialQueue();
+  /** Icon loads run in order, so a slow load cannot replace a later icon. */
+  private readonly iconQueue = new SerialQueue();
+  private iconShown: IconStyle | null = null;
   private readonly ports = new Set<chrome.runtime.Port>();
   private readonly native = new NativeClient({
     hostName: NATIVE_HOST_NAME,
@@ -383,7 +386,8 @@ class Background {
       helper: snapshot.helper,
       state: snapshot.state,
       error: snapshot.error,
-      mode: snapshot.mode,
+      // While another extension controls the proxy, our PAC is not in effect.
+      mode: this.controlError === null ? snapshot.mode : null,
     });
     void Promise.resolve(chrome.action.setBadgeBackgroundColor({ color: badge.color })).catch(
       logFailure("Could not set the badge colour"),
@@ -391,6 +395,7 @@ class Background {
     void Promise.resolve(chrome.action.setBadgeText({ text: badge.text })).catch(
       logFailure("Could not set the badge text"),
     );
+    this.showIcon(badge.icon);
     const message: BackgroundToPopup = { type: "snapshot", snapshot };
     for (const port of this.ports) {
       try {
@@ -399,6 +404,17 @@ class Background {
         this.ports.delete(port);
       }
     }
+  }
+
+  private showIcon(style: IconStyle): void {
+    if (style === this.iconShown) return;
+    this.iconShown = style;
+    void this.iconQueue
+      .run(() => Promise.resolve(chrome.action.setIcon({ path: ICON_PATHS[style] })))
+      .catch((err: unknown) => {
+        this.iconShown = null;
+        logFailure("Could not set the icon")(err);
+      });
   }
 
   private async handlePopupMessage(
